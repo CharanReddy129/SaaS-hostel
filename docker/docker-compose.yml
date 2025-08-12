@@ -1,0 +1,139 @@
+services:
+  # nginx:
+  #   build: 
+  #     context: ../nginx
+  #     dockerfile: Dockerfile
+  #   container_name: hostel_nginx
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+  #     - ../nginx/conf.d:/etc/nginx/conf.d:ro
+  #     - ../nginx/ssl:/etc/nginx/ssl:ro
+  #     - static_files:/usr/share/nginx/html/_next/static:ro
+  #   depends_on:
+  #     - frontend
+  #     - backend
+  #   networks:
+  #     - hostel_network
+  #   restart: unless-stopped
+
+  frontend:
+    build: 
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: hostel_frontend
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://backend:5000/api/v1
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      - backend
+    networks:
+      - hostel_network
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: hostel_backend
+    environment:
+      - JWT_SECRET=your_jwt_secret
+      - JWT_REFRESH_SECRET=your_jwt_refresh_secret
+      - NODE_ENV=development
+      - DATABASE_URL=postgresql://hostel_user:hostel_pass@postgres:5432/hostel_db
+      - REDIS_URL=redis://redis:6379
+      - MINIO_ENDPOINT=minio
+      - MINIO_PORT=9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_USE_SSL=false
+    command: sh -c "wait-for-it postgres 5432 -- npx prisma migrate deploy && npx prisma generate && node dist/server.js"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      minio:
+        condition: service_started
+    networks:
+      - hostel_network
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: hostel_postgres
+    environment:
+      - POSTGRES_USER=hostel_user
+      - POSTGRES_PASSWORD=hostel_pass
+      - POSTGRES_DB=hostel_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hostel_user -d hostel_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - hostel_network
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: hostel_redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - hostel_network
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    container_name: hostel_minio
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    networks:
+      - hostel_network
+    restart: unless-stopped
+
+  # # Optional: Database management tool
+  # adminer:
+  #   image: adminer:latest
+  #   container_name: hostel_adminer
+  #   ports:
+  #     - "8080:8080"
+  #   depends_on:
+  #     - postgres
+  #   networks:
+  #     - hostel_network
+  #   restart: unless-stopped
+
+networks:
+  hostel_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  static_files:
